@@ -1,0 +1,246 @@
+---
+title: "DiD_Staggered"
+author: "Hoang Dao"
+date: "2025-12-02"
+output:
+  word_document: default
+  html_document: default
+---
+
+In public policy analysis, evaluating the impact of programs (treatments) in the real world is complicated due to variations in the timing of implementation. For instance, the United States (US) Department of Veterans Affairs (VA) implemented academic detailing, a peer-to-peer educational outreach delivered by trained clinicians to other clinicians, at different times across sites between 2010 and 2016. Some VA sites implemented academic detailing early, and some VA sites implemented academic detailing later. Adding to the issue is the potential for the treatment effect of the policy to vary across time. For instance, VA sites that implemented academic detailing early may have a larger impact on their outcomes compared to VA sites that implemented academic detailing later. These issues introduce challenges to policy analysts to evaluate a specific policy due to the difference in implementation time and time-varying treatment effects.
+
+We can think of this kind of situation as a “staggered” implementation of a government policy (or treatment) across time. Assuming that certain assumptions hold, we can take advantage of this situation to apply a difference-in-differences (DID) framework to estimate the average treatment effect of the treated (ATT). This “staggered DID” approach can provide us with an ATT estimate of the impact of the policy across time where implementation time varies along with treatment effect.
+
+There are several methods to perform a staggered DID, but we will focus on the Callaway & Sant’Anna approach.
+
+# Load Libraries
+```{r}
+library("did")
+library("panelView") # you may need to install this
+```
+We will create a simulated data with 6 periods after the implementation of the hypothetical policy with 1000 observations (units) setting the ipw option to TRUE and the reg option to TRUE. The ipw option allows for the data generating process to use inverse probability weights and the reg options allows the data generating process to use regressions.
+
+# Generate Data
+```{r}
+# Set seed
+set.seed(54321) # change this number according to your prefereces
+
+# Data generating process with 6 time periods after adoption and 1000 observations
+dgp <- reset.sim(
+                time.periods <- 6, # change periods
+                n = 1000, # change number
+                ipw = TRUE,
+                reg = TRUE
+                )
+dgp$te <- 0
+
+# Add dynamic effects
+dgp$te.e <- 1:time.periods
+
+# Drop observations where the implementation of the EBP was on period 1. According to Callaway & Sant'Anna, these observations do not help in estimating the ATT(g, t). 
+data1 <- build_sim_dataset(dgp)
+
+# Generate the indicator for adoption across time. If the observation adopts the policy, they will be coded as 1 at the time of adoption and 1 for all periods after. 
+data1$long[data1$period < data1$G] = 0
+data1$long[data1$period >= data1$G] = 1
+
+# How many observations remained after dropping the observations that had adopted the policy at time period = 1
+nrow(data1)
+```
+
+```{r}
+head(data1)
+```
+
+Variables you should see:
+
+-id: unique identifier for the observation (subject-level)
+-treat: Grouping variable (time-invariant)
+-long: Time-varying grouping variable
+-Y: outcome variable as a continuous data type
+-period: time variable ranging from 1 to 6
+-G: time when the adoption of the policy occurred
+-X: covariate (will control for in the model)
+-cluster: group cluster (not needed)
+
+```{r}
+### Method 1:
+panelview(
+          data = data1,
+          formula = Y ~ long,            ## Use the formula option
+          index = c("id", "period"),
+          xlab = "Year",
+          ylab = "Unit",
+          display.all = FALSE,
+          gridOff = TRUE,
+          by.timing = TRUE,
+          pre.post = FALSE
+          )
+```
+
+
+
+```{r}
+### Method 2:
+panelview(
+          data = data1,
+          Y = "Y",                      ## Define the outcome 
+          D = "long",                   ## Define the longitudinal exposure
+          index = c("id", "period"),
+          xlab = "Year",
+          ylab = "Unit",
+          display.all = FALSE,
+          gridOff = TRUE,
+          by.timing = TRUE,
+          pre.post = FALSE
+          )
+```
+
+
+# Vizualize  the groups that get treated before and after policy adoption
+```{r}
+### Using the outcomes
+panelview(
+          data = data1,
+          formula = Y ~ long,            ## Use the formula option
+          index = c("id", "period"),
+          xlab = "Year",
+          ylab = "Unit",
+          display.all = FALSE,
+          gridOff = TRUE,
+          by.timing = TRUE,
+          pre.post = TRUE,
+          type = "outcome",
+          by.cohort = TRUE,
+          color = c("gray", "blue", "red")
+)
+```
+
+
+# Estimate group-time ATT
+```{r}
+# Estimate the group-time ATT of implementing the policy controlling for the X covariate
+att_grouptime <- att_gt(yname = "Y",
+                        tname = "period",
+                        idname = "id",
+                        gname = "G",
+                        xformla = ~ X,
+                        data = data1
+)
+
+# Summarize the results
+summary(att_grouptime)
+```
+
+
+```{r}
+# plot the results
+ggdid(att_grouptime, ylim = c(-1, 6)) # Standardize the y-axis range
+```
+
+
+# Callaway and Sant'Anna DID Estimator
+```{r}
+### Estimate the group-time ATT of implementing the policy controlling for the X covariate
+att_grouptime <- att_gt(yname = "Y",
+                        tname = "period",
+                        idname = "id",
+                        gname = "G",
+                        xformla = ~ X,
+                        data = data1
+                        )
+
+### Aggregate the ATT for the different groups with various implementation time periods. 
+att_aggregate <- aggte(att_grouptime, type = "dynamic")
+summary(att_aggregate)
+```
+
+```{r}
+## Plot the cs staggered DID results
+ggdid(att_aggregate)
+```
+
+Note: The comparison group is “not ever treated.” However, one can also use “not yet treated” as the control group, which will include both the “not ever treated” and “not yet treated” control groups. This can be done using the control_group option.
+
+```{r}
+### Estimate the group-time ATT of implementing the EBP controlling for the X covariate
+att_grouptime_notyet <- att_gt(yname = "Y",
+                        tname = "period",
+                        idname = "id",
+                        gname = "G",
+                        xformla = ~ X,
+                        control_group = "notyettreated",
+                        data = data1
+                        )
+
+### Aggregate the ATT for the different groups with various implementation time periods. 
+att_aggregate_notyet <- aggte(att_grouptime_notyet, type = "dynamic")
+summary(att_aggregate_notyet)
+```
+
+```{r}
+ggdid(att_aggregate_notyet)
+```
+
+What are the differences you observe between "never-treated" and "not-yet-treated" group?
+ANSWER HERE
+The overall ATT is almost identical: about 3.09 (never-treated) vs 3.07 (not-yet-treated). So the estimated average effect is effectively the same. 
+assignment_DiD_staggered
+The dynamic (event-time) effects are also nearly the same in post-treatment periods (event time 0, 1, 2, 3, 4). The paths overlap very closely; treatment effects rise in a similar way over event time. 
+assignment_DiD_staggered
+Pre-treatment event times (−4 to −1) are all close to zero and not statistically significant in both specifications, which supports the parallel-trends assumption either way.
+Using “not-yet-treated” as the control group slightly changes the pre-treatment estimates and tends to give slightly different (often a bit smaller) standard errors, because you’re using more observations as controls (both never-treated and units that will be treated later).
+Bottom line: results are very robust to the choice of control group; “not-yet-treated” just reuses future-treated units as controls before their treatment, giving you more precision but not changing the substantive conclusions.
+
+
+## DiD Staggered with real data
+```{r}
+data(mpdta)
+```
+
+In particular applications, the dataset should look like this with the key parts being:
+
+The dataset should be in long format – each row corresponds to a particular unit at a particular point in time. Sometimes panel data is in wide format – each row contains all the information about a particular unit in all time periods. To convert from wide to long in R, one can use the tidyr::pivot_longer function. 
+
+There needs to be an id variable. In mpdta, it is the variable `countyreal`. This should not vary over time for particular units. The name of this variable is passed to methods in the did package by setting, for example, idname = "countyreal"
+
+There needs to be a time variable. In mpdta, it is the variable `year`. The name of this variable is passed to methods in the did package by setting, for example, tname = "year"
+
+In this application, the outcome is `lemp`. The name of this variable is passed to methods in the did package by setting, for example, yname = "lemp"
+
+There needs to be a group variable. In mpdta, it is the variable `first.treat.` This is the time period when an individual first becomes treated. For individuals that are never treated, this variable should be set equal to 0. The name of this variable is passed to methods in the did package by setting, for example, gname = "first.treat"
+
+The did package allows for incorporating covariates so that the parallel trends assumption holds only after conditioning on these covariates. In mpdta, lpop is the log of county population. The did package requires that covariates be time-invariant. For time varying covariates, the did package sets the value of the covariate to be equal to the value of the covariate in the “base period” where, in post-treatment periods the base period is the period immediately before observations in a particular group become treated (when there is anticipation, it is before anticipation effects start too), and in pre-treatment periods the base period is the period right before the current period. Covariates are passed as a formula to the did package by setting, for example, xformla = ~lpop. For estimators under unconditional parallel trends, the xformla argument can be left blank or can be set as xformla = ~1 to only include a constant.
+
+## Effect of Minimum Wage on Youth Employment
+```{r}
+# estimate group-time average treatment effects without covariates
+att_gt_mw <- att_gt(
+  yname  = "lemp",         # outcome
+  tname  = "year",         # time
+  idname = "countyreal",   # unit id
+  gname  = "first.treat",  # first treatment time (0 = never treated)
+  xformla = ~ 1,           # no covariates (unconditional DiD)
+  data   = mpdta
+)
+# summarize the result
+summary(att_gt_mw)
+```
+
+```{r}
+# plot the results
+# set ylim so that all plots have the same scale along y-axis
+ggdid(att_gt_mw, ylim = c(-0.5, 0.5))
+```
+
+```{r}
+# aggregate the group-time average treatment effect
+att_agg_mw <- aggte(att_gt_mw, type = "dynamic")
+summary(att_agg_mw)
+```
+
+```{r}
+# plot the results
+ggdid(att_agg_mw, ylim = c(-0.5, 0.5))
+```
+
